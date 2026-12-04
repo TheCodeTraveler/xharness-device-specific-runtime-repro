@@ -1,0 +1,168 @@
+name: repro
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  XHARNESS_VERSION: 11.0.0-prerelease.26569.1
+  DOTNET_ENG_FEED: https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet-eng/nuget/v3/index.json
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+
+jobs:
+  managed:
+    name: ${{ matrix.leg }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: managed-bug
+            expectation: "Bug: runtime iOS-27-2-iPhone19-4 gives OSVersion 'iOS 27.2.iPhone19.4' and IsVersionSupported throws FormatException"
+          - leg: managed-control
+            expectation: "Control: runtime iOS-27-2 gives OSVersion 'iOS 27.2' and IsVersionSupported returns True"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the pinned xharness CLI
+        run: dotnet tool install --tool-path tools Microsoft.DotNet.XHarness.CLI --version "$XHARNESS_VERSION" --add-source "$DOTNET_ENG_FEED"
+
+      - name: Build the probe
+        run: dotnet build Probe -c Release
+
+      - name: Run the probe
+        shell: bash
+        run: dotnet run --project Probe -c Release --no-build -- "${{ matrix.leg }}"
+
+      - name: Assert the leg wrote its result
+        if: always()
+        shell: bash
+        run: |
+          result="results/${{ matrix.leg }}/results.json"
+          {
+            echo "### ${{ matrix.leg }}"
+            echo ""
+            echo "| Expected | Observed |"
+            echo "|---|---|"
+            if [ -f "$result" ] && grep -q '"passed":true' "$result"; then
+              echo "| ${{ matrix.expectation }} | PASS: $(cat "results/${{ matrix.leg }}/summary.txt") |"
+            else
+              echo "| ${{ matrix.expectation }} | FAIL: $(cat "results/${{ matrix.leg }}/summary.txt" 2>/dev/null || echo 'no result file, the leg did not complete') |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -q '"passed":true' "$result"
+
+      - name: Upload results and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.leg }}
+          path: results/
+          if-no-files-found: error
+
+  simulator:
+    name: ${{ matrix.leg }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: simulator-bug
+            expectation: "Bug: xharness apple test on a device-specific iOS runtime installs the app, then exits 71 with FormatException from ResultFileHandler.IsVersionSupported"
+          - leg: simulator-control
+            expectation: "Control: same command on the general runtime of the same iOS version raises no FormatException and reaches the test run"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: '27.2'
+
+      - name: Setup .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Setup locate the newest workload set
+        id: workload
+        shell: bash
+        run: |
+          wv=$(dotnet workload search version --take 1); test -n "$wv" || { echo '::error::No workload set found for this SDK band.'; exit 1; }
+          echo "version=$wv" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Install ios workload
+        run: dotnet workload install ios --version ${{ steps.workload.outputs.version }}
+
+      - name: Install the pinned xharness CLI
+        run: dotnet tool install --tool-path tools Microsoft.DotNet.XHarness.CLI --version "$XHARNESS_VERSION" --add-source "$DOTNET_ENG_FEED"
+
+      - name: Build an empty iOS app for the simulator
+        shell: bash
+        run: |
+          dotnet new ios -n ReproApp -o ReproApp
+          dotnet build ReproApp -c Debug -r iossimulator-arm64
+
+      - name: Run xharness and assert the leg
+        shell: bash
+        run: scripts/run-simulator-leg.sh "${{ matrix.leg }}"
+
+      - name: Assert the leg wrote its result
+        if: always()
+        shell: bash
+        run: |
+          result="results/${{ matrix.leg }}/results.json"
+          {
+            echo "### ${{ matrix.leg }}"
+            echo ""
+            echo "| Expected | Observed |"
+            echo "|---|---|"
+            if [ -f "$result" ] && grep -q '"passed":true' "$result"; then
+              echo "| ${{ matrix.expectation }} | PASS: $(cat "results/${{ matrix.leg }}/summary.txt") |"
+            else
+              echo "| ${{ matrix.expectation }} | FAIL: $(cat "results/${{ matrix.leg }}/summary.txt" 2>/dev/null || echo 'no result file, the leg did not complete') |"
+            fi
+            echo ""
+            echo "Simulators on this runner:"
+            echo '```'
+            cat "results/${{ matrix.leg }}/runtimes.txt" 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -q '"passed":true' "$result"
+
+      - name: Upload results and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.leg }}
+          path: results/
+          if-no-files-found: error
+
+  all-legs:
+    name: all legs behave as expected
+    needs: [managed, simulator]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert every leg passed
+        shell: bash
+        run: |
+          echo "managed: ${{ needs.managed.result }}, simulator: ${{ needs.simulator.result }}"
+          {
+            echo "### Overall"
+            echo ""
+            echo "Green only when both bug legs show the bug and both control legs are clean (managed: ${{ needs.managed.result }}, simulator: ${{ needs.simulator.result }})."
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "${{ needs.managed.result }}" = success && test "${{ needs.simulator.result }}" = success

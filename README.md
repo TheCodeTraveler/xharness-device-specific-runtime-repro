@@ -1,0 +1,55 @@
+# xharness-device-specific-runtime-repro
+
+`xharness apple test` aborts with `FormatException: Simulator OS version is not in the expected format.` right after installing the app when the simulator uses a device-specific runtime such as `iOS-27-2-iPhone19-4`. The general runtime of the same iOS version works.
+
+CI: (run link added after the first run)
+Upstream issue: (to be filed)
+
+## Repro in one command
+
+```bash
+dotnet tool install --tool-path tools Microsoft.DotNet.XHarness.CLI --version 11.0.0-prerelease.26569.1 \
+  --add-source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet-eng/nuget/v3/index.json \
+  && dotnet run --project Probe -c Release -- managed-bug
+```
+
+No simulator needed: the probe loads the xharness DLLs and calls the same two members the real run uses.
+
+| | Observed | Expected |
+|---|---|---|
+| `SimulatorDevice { SimRuntime = "...SimRuntime.iOS-27-2-iPhone19-4" }.OSVersion` | `iOS 27.2.iPhone19.4` | `iOS 27.2` |
+| `ResultFileHandler.IsVersionSupported(OSVersion, true)` | throws `FormatException` | returns `true` |
+| `xharness apple test` on that simulator | exit 71 (`GENERAL_FAILURE`), app installed, never launched | app launches |
+
+## Versions
+
+- Microsoft.DotNet.XHarness.CLI 11.0.0-prerelease.26569.1 (xharness `3aef03a84`, also current `main`)
+- .NET SDK 11.0.100, Xcode 27.2 (GitHub `xcode-27` runner image, which lists both an `iOS-27-2` and an `iOS-27-2-iPhone19-4` runtime)
+
+## Legs
+
+| Leg | Host | Proves |
+|---|---|---|
+| `managed-bug` | ubuntu-latest | `iOS-27-2-iPhone19-4` gives `OSVersion` `iOS 27.2.iPhone19.4` and `IsVersionSupported` throws |
+| `managed-control` | ubuntu-latest | `iOS-27-2` gives `iOS 27.2` and `IsVersionSupported` returns `True` |
+| `simulator-bug` | xcode-27 | real `xharness apple test` on a simulator of the device-specific runtime: exit 71, `FormatException` at `ResultFileHandler.IsVersionSupported`, `deviceOsVersion` `27.2.iPhone19.4` |
+| `simulator-control` | xcode-27 | same command and app on a simulator of the general runtime: no `FormatException`, xharness reaches the test run, `deviceOsVersion` `27.2` |
+
+Each leg fails if it did not run or its marker is missing. The workflow is green only when both bug legs show the bug and both control legs are clean; the job summaries list expected against observed per leg. The simulator legs build an empty `dotnet new ios` app, which is not a test runner, so the control leg ends in xharness's timeout; only the absence of the `FormatException` and the clean version are asserted.
+
+There is no fix leg: the fix belongs in xharness (user code cannot change how it derives `OSVersion`). The only user-side workaround is to choose a simulator on the general runtime.
+
+## Root cause
+
+- [`SimulatorDevice.OSVersion`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.iOS.Shared/Hardware/SimulatorDevice.cs#L40-L47) turns the runtime identifier into `iOS 27.2.iPhone19.4` and keeps the device suffix.
+- [`ResultFileHandler.IsVersionSupported`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.iOS.Shared/ResultFileHandler.cs#L35-L49) runs `Version.TryParse("27.2.iPhone19.4")`, which fails, and throws. [`AppTester.TestApp`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppTester.cs#L224) calls it before launching the app.
+
+## Recommended fix
+
+1. Build `OSVersion` from the numeric `SimRuntime.Version` that mlaunch already reports, or parse only the leading numeric parts of the identifier.
+2. Make `IsVersionSupported` ignore a suffix it does not know instead of throwing.
+3. Add `iOS-27-2-iPhone19-4` to `SimulatorDeviceTest.OSVersionTest`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
