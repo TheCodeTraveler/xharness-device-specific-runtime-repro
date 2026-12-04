@@ -2,7 +2,7 @@
 
 `xharness apple test` aborts with `FormatException: Simulator OS version is not in the expected format.` right after installing the app when the simulator uses a device-specific runtime such as `iOS-27-2-iPhone19-4`. The general runtime of the same iOS version works.
 
-CI: (run link added after the first run)
+CI: [run 47401326263](https://github.com/TheCodeTraveler/xharness-device-specific-runtime-repro/actions/runs/47401326263)
 Upstream issue: (to be filed)
 
 ## Repro in one command
@@ -24,20 +24,21 @@ No simulator needed: the probe loads the xharness DLLs and calls the same two me
 ## Versions
 
 - Microsoft.DotNet.XHarness.CLI 11.0.0-prerelease.26569.1 (xharness `3aef03a84`, also current `main`)
-- .NET SDK 11.0.100, Xcode 27.2 (GitHub `xcode-27` runner image, which lists both an `iOS-27-2` and an `iOS-27-2-iPhone19-4` runtime)
+- .NET SDK 11.0.100, workload set 11.0.100.1 (Microsoft.iOS.Sdk 27.2.11039)
+- Xcode 27.2 (27B52) on GitHub image `xcode-27-arm64` 20261123.0387.2, which lists both runtimes: `iOS-27-2` (build 24B8117) and `iOS-27-2-iPhone19-4` (build 24B91016s)
 
-## Legs
+## Cases
 
-| Leg | Host | Proves |
+| Case | Host | Proves |
 |---|---|---|
 | `managed-bug` | ubuntu-latest | `iOS-27-2-iPhone19-4` gives `OSVersion` `iOS 27.2.iPhone19.4` and `IsVersionSupported` throws |
 | `managed-control` | ubuntu-latest | `iOS-27-2` gives `iOS 27.2` and `IsVersionSupported` returns `True` |
 | `simulator-bug` | xcode-27 | real `xharness apple test` on a simulator of the device-specific runtime: exit 71, `FormatException` at `ResultFileHandler.IsVersionSupported`, `deviceOsVersion` `27.2.iPhone19.4` |
-| `simulator-control` | xcode-27 | same command, app and device type on a simulator of the general runtime: no `FormatException`, xharness passes the version check and starts the app (`Executing 'ReproApp'` in the Debug log), `deviceOsVersion` `27.2` |
+| `simulator-control` | xcode-27 | same command and app on a simulator of the general runtime (iPhone 18 Pro, because the general runtime does not list the iPhone Duo): no `FormatException`, xharness passes the version check and starts the app (`Executing 'ReproApp'` in the Debug log), `deviceOsVersion` `27.2` |
 
-Each leg fails if it did not run or its marker is missing. The workflow is green only when both bug legs show the bug and both control legs are clean; the job summaries list expected against observed per leg. The simulator legs build an empty `dotnet new ios` app, which is not a test runner, so the control leg ends with a non-zero xharness exit (recorded in its summary); it asserts no `FormatException`, a clean version and the `Executing 'ReproApp'` line, which xharness logs right after the version check. The bug leg must not have that line: the app was installed and never launched. Both legs use the same device type (the job summary lists it); if the general `27.2` runtime does not support iPhone Duo, the control uses another iPhone, and xharness derives `OSVersion` from the runtime alone, as the managed legs show.
+Each case fails if it did not run or its marker is missing. The workflow is green only when both bug cases show the bug and both control cases are clean; the job summaries list expected against observed per case. The simulator legs build an empty `dotnet new ios` app, which is not a test runner, so the control leg ends with a non-zero xharness exit (recorded in its summary); it asserts no `FormatException`, a clean version and the `Executing 'ReproApp'` line, which xharness logs right after the version check. The bug leg must not have that line: the app was installed and never launched. Both legs use the same device type (the job summary lists it); if the general `27.2` runtime does not support iPhone Duo, the control uses another iPhone, and xharness derives `OSVersion` from the runtime alone, as the managed legs show.
 
-There is no fix leg: the fix belongs in xharness (user code cannot change how it derives `OSVersion`). The only user-side workaround is to choose a simulator on the general runtime.
+There is no fix case: the fix belongs in xharness (user code cannot change how it derives `OSVersion`). The only user-side workaround is to choose a simulator on the general runtime.
 
 ## Root cause
 
@@ -46,9 +47,7 @@ There is no fix leg: the fix belongs in xharness (user code cannot change how it
 
 ## Recommended fix
 
-1. Build `OSVersion` from the numeric `SimRuntime.Version` that mlaunch already reports, or parse only the leading numeric parts of the identifier.
-2. Make `IsVersionSupported` ignore a suffix it does not know instead of throwing.
-3. Add `iOS-27-2-iPhone19-4` to `SimulatorDeviceTest.OSVersionTest`.
+Keep only the numeric version parts in `SimulatorDevice.OSVersion`, and add `iOS-27-2-iPhone19-4` to `SimulatorDeviceTest.OSVersionTest`. The issue has the tested diff.
 
 ## License
 
