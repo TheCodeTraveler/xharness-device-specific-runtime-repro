@@ -77,10 +77,10 @@ setup_simulator() {
   }
   [ -f "$result_dir/bootstatus-retry.log" ] && final_boot_status=$(grep -v "^\$" "$result_dir/bootstatus-retry.log" | tail -n 1) || final_boot_status=$(grep -v "^\$" "$result_dir/bootstatus.log" | tail -n 1)
 
-  # A broken simulator must fail setup, not show up as a repro result.
-  run_time_boxed 180 xcrun simctl install "$udid" "$app_for_check" > "$result_dir/preflight-install.log" 2>&1 \
+  # A freshly booted hosted-runner simulator needs minutes for its first install; a simulator that cannot install even then is broken and must fail setup, not show up as a repro result.
+  run_time_boxed 600 xcrun simctl install "$udid" "$app_for_check" > "$result_dir/preflight-install.log" 2>&1 \
     || fail "Setup: simctl install of the app failed on $udid (see preflight-install.log)."
-  run_time_boxed 60 xcrun simctl uninstall "$udid" com.companyname.ReproApp >> "$result_dir/preflight-install.log" 2>&1 \
+  run_time_boxed 300 xcrun simctl uninstall "$udid" com.companyname.ReproApp >> "$result_dir/preflight-install.log" 2>&1 \
     || fail "Setup: simctl uninstall of the app failed on $udid (see preflight-install.log)."
   echo "Simulator $udid: $device_type on $runtime"
   echo "runtime=$runtime deviceType=$device_type bugDeviceType=$bug_device_type udid=$udid" > "$result_dir/simulator.txt"
