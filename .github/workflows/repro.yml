@@ -81,7 +81,7 @@ jobs:
           - leg: simulator-bug
             expectation: "Bug: xharness apple test on a device-specific iOS runtime installs the app, then exits 71 with FormatException from ResultFileHandler.IsVersionSupported"
           - leg: simulator-control
-            expectation: "Control: same command on the general runtime of the same iOS version raises no FormatException and reaches the test run"
+            expectation: "Control: same command on the general runtime of the same iOS version raises no FormatException, passes the version check and starts the app"
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,9 +115,13 @@ jobs:
           dotnet new ios -n ReproApp -o ReproApp
           dotnet build ReproApp -c Debug -r iossimulator-arm64
 
+      - name: Setup a simulator on the ${{ matrix.leg == 'simulator-bug' && 'bug' || 'control' }} runtime
+        shell: bash
+        run: scripts/run-simulator-leg.sh setup "${{ matrix.leg }}"
+
       - name: Run xharness and assert the leg
         shell: bash
-        run: scripts/run-simulator-leg.sh "${{ matrix.leg }}"
+        run: scripts/run-simulator-leg.sh run "${{ matrix.leg }}"
 
       - name: Assert the leg wrote its result
         if: always()
@@ -134,6 +138,8 @@ jobs:
             else
               echo "| ${{ matrix.expectation }} | FAIL: $(cat "results/${{ matrix.leg }}/summary.txt" 2>/dev/null || echo 'no result file, the leg did not complete') |"
             fi
+            echo ""
+            echo "Simulator used: $(cat "results/${{ matrix.leg }}/simulator.txt" 2>/dev/null || echo 'none')"
             echo ""
             echo "Simulators on this runner:"
             echo '```'

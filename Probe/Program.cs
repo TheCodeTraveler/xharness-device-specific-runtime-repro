@@ -34,7 +34,8 @@ catch (FormatException exception)
 }
 
 var threw = observedOutcome.StartsWith("FormatException: Simulator OS version is not in the expected format.", StringComparison.Ordinal);
-var passed = observedOsVersion == expectedOsVersion && threw == expectThrow;
+var outcomeMatches = expectThrow ? threw : observedOutcome == "returned True";
+var passed = observedOsVersion == expectedOsVersion && outcomeMatches;
 var observed = $"SimRuntime={runtimeIdentifier}; OSVersion=\"{observedOsVersion}\"; IsVersionSupported {observedOutcome}";
 
 var resultDirectory = Path.Combine("results", leg);
