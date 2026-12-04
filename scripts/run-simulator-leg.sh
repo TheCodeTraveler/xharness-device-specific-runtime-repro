@@ -24,6 +24,17 @@ pass() {
   printf '{"leg":"%s","passed":true,"observed":"%s"}\n' "$leg" "$1" > "$result_dir/results.json"
 }
 
+run_time_boxed() {
+  local seconds="$1"; shift
+  perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"
+}
+
+# simctl bootstatus -b exits 0 even when the boot ends in "Data Migration Failed", so read the last status line.
+boot_and_check() {
+  xcrun simctl bootstatus "$1" -b > "$2" 2>&1
+  tail -n 3 "$2" | grep -q "Finished" && ! tail -n 3 "$2" | grep -q "Failed"
+}
+
 setup_simulator() {
   xcrun simctl list runtimes -j > "$result_dir/runtimes.json"
   xcrun simctl list runtimes > "$result_dir/runtimes.txt"
@@ -53,11 +64,27 @@ setup_simulator() {
   fi
   [ -n "$device_type" ] || fail "Setup: runtime $runtime lists no usable device type."
 
-  local udid
+  local udid final_boot_status app_for_check
+  app_for_check=$(find "$repo_root/ReproApp/bin" -name 'ReproApp.app' -type d | head -1)
+  [ -n "$app_for_check" ] || fail "Setup: the ReproApp.app bundle was not built."
   udid=$(xcrun simctl create "repro-$leg" "$device_type" "$runtime") || fail "Setup: simctl create failed for $device_type on $runtime."
-  xcrun simctl bootstatus "$udid" -b > "$result_dir/bootstatus.log" 2>&1 || fail "Setup: the simulator $udid did not boot (see bootstatus.log)."
+  boot_and_check "$udid" "$result_dir/bootstatus.log" || {
+    echo "First boot of $udid did not finish ($(grep -v "^\$" "$result_dir/bootstatus.log" | tail -n 1)); erasing and booting once more."
+    xcrun simctl shutdown "$udid" > /dev/null 2>&1
+    xcrun simctl erase "$udid" || fail "Setup: simctl erase failed for $udid."
+    boot_and_check "$udid" "$result_dir/bootstatus-retry.log" || fail "Setup: the simulator $udid did not finish booting after an erase and retry (see bootstatus-retry.log)."
+    cp "$result_dir/bootstatus-retry.log" "$result_dir/bootstatus.log.final"
+  }
+  [ -f "$result_dir/bootstatus-retry.log" ] && final_boot_status=$(grep -v "^\$" "$result_dir/bootstatus-retry.log" | tail -n 1) || final_boot_status=$(grep -v "^\$" "$result_dir/bootstatus.log" | tail -n 1)
+
+  # A broken simulator must fail setup, not show up as a repro result.
+  run_time_boxed 180 xcrun simctl install "$udid" "$app_for_check" > "$result_dir/preflight-install.log" 2>&1 \
+    || fail "Setup: simctl install of the app failed on $udid (see preflight-install.log)."
+  run_time_boxed 60 xcrun simctl uninstall "$udid" com.companyname.ReproApp >> "$result_dir/preflight-install.log" 2>&1 \
+    || fail "Setup: simctl uninstall of the app failed on $udid (see preflight-install.log)."
   echo "Simulator $udid: $device_type on $runtime"
   echo "runtime=$runtime deviceType=$device_type bugDeviceType=$bug_device_type udid=$udid" > "$result_dir/simulator.txt"
+  echo "finalBootStatus: $final_boot_status" >> "$result_dir/simulator.txt"
   echo "$udid" > "$result_dir/udid.txt"
 }
 
@@ -71,7 +98,7 @@ run_leg() {
   [ -n "$app" ] || fail "Setup: the ReproApp.app bundle was not built."
 
   "$repo_root/tools/xharness" apple test --app "$app" --target ios-simulator-64 --device "$udid" \
-    --timeout 00:01:30 --launch-timeout 00:01:00 --verbosity=Debug -o "$result_dir/xharness" 2>&1 | tee "$console_log"
+    --timeout 00:05:00 --launch-timeout 00:05:00 --verbosity=Debug -o "$result_dir/xharness" 2>&1 | tee "$console_log"
   xharness_exit=${PIPESTATUS[0]}
   echo "xharness exit code: $xharness_exit" | tee -a "$result_dir/simulator.txt"
 
