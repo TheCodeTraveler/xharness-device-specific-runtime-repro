@@ -3,7 +3,7 @@
 `xharness apple test` aborts with `FormatException: Simulator OS version is not in the expected format.` right after installing the app when the simulator uses a device-specific runtime such as `iOS-27-2-iPhone19-4`. The general runtime of the same iOS version works.
 
 CI: [run 47401326263](https://github.com/TheCodeTraveler/xharness-device-specific-runtime-repro/actions/runs/47401326263)
-Upstream issue: (to be filed)
+Upstream issue: [dotnet/xharness#1837](https://github.com/dotnet/xharness/issues/1837)
 
 ## Repro in one command
 
